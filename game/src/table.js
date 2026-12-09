@@ -126,14 +126,14 @@ export function buildTable() {
   const orbitPath = [{ x: 675, y: 430 }, { x: 675, y: 360 }];
   for (let i = 0; i <= 40; i++) {
     const a = 5.97 - (5.97 - 3.30) * (i / 40);
-    orbitPath.push({ x: 360 + Math.cos(a) * 330, y: 410 + Math.sin(a) * 330 });
+    orbitPath.push({ x: 360 + Math.cos(a) * 319, y: 410 + Math.sin(a) * 319 });
   }
   // Orbit-top: a full-power launch stops at the top and drops straight down
   // through the centre rollover lane — the skill shot.
   const orbitTopPath = [{ x: 675, y: 430 }, { x: 675, y: 360 }];
   for (let i = 0; i <= 24; i++) {
     const a = 5.97 - (5.97 - 4.71) * (i / 24);
-    orbitTopPath.push({ x: 360 + Math.cos(a) * 330, y: 410 + Math.sin(a) * 330 });
+    orbitTopPath.push({ x: 360 + Math.cos(a) * 319, y: 410 + Math.sin(a) * 319 });
   }
 
   return {

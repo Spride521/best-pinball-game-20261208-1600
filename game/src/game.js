@@ -216,8 +216,8 @@ export class Game {
 
   // ---- update -------------------------------------------------------------
   update(dt) {
-    this.time += dt;
     if (this.paused) return;
+    this.time += dt;
     this.flipperL.update(dt);
     this.flipperR.update(dt);
 
@@ -344,8 +344,11 @@ export class Game {
       }
     }
     // Slingshots: kick the ball when its centre enters the triangle.
+    // 150 ms cooldown per sling: collideBall runs 4 substeps per frame, so
+    // without it one entry would pay 50 points on every substep it lingers.
     for (const s of this.table.slings) {
-      if (this.pointInTriangle(b, s.pts)) {
+      if (this.pointInTriangle(b, s.pts) && this.time - (s.lastHit ?? -1e9) >= 0.15) {
+        s.lastHit = this.time;
         const cx = (s.pts[0].x + s.pts[1].x + s.pts[2].x) / 3;
         const cy = (s.pts[0].y + s.pts[1].y + s.pts[2].y) / 3;
         const dx = b.x - cx, dy = b.y - cy;
@@ -437,7 +440,7 @@ export class Game {
       this.setMessage(`Game over — ${this.score.toLocaleString()} points. Press SPACE to play again!`);
     } else {
       this.serveBall();
-      this.showBanner(`BALL ${4 - this.ballsLeft}`, 'Hold SPACE to launch');
+      this.showBanner(`BALL ${this.ballNumber}`, 'Hold SPACE to launch');
       this.setMessage('Hold SPACE to charge, release to launch!');
     }
   }
