@@ -1,0 +1,373 @@
+// render.js — draws the whole Neon Night Market table on one canvas:
+// backglass strip, glowing rails, lantern bumpers, ramps, flippers, the ball
+// with its trail, and the title / pause / game-over overlays.
+
+import { W, H } from './table.js';
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+export function drawGame(game) {
+  const ctx = game.ctx;
+  const t = game.table;
+  ctx.clearRect(0, 0, W, H);
+
+  drawBackdrop(ctx);
+  drawBackglass(ctx, game);
+  drawRamps(ctx, t);
+  drawRails(ctx, t);
+  drawRollovers(ctx, t, game);
+  drawTargets(ctx, t);
+  drawSpinner(ctx, t);
+  drawBumpers(ctx, t);
+  drawSlings(ctx, t);
+  drawFlippers(ctx, game);
+  drawPlunger(ctx, game);
+  drawBalls(ctx, game);
+  drawBanner(ctx, game);
+  if (game.state === 'title') drawTitle(ctx, game);
+  if (game.state === 'gameover') drawGameOver(ctx, game);
+  if (game.paused) drawPaused(ctx);
+}
+
+function drawBackdrop(ctx) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#1c0b3d');
+  g.addColorStop(0.55, '#150830');
+  g.addColorStop(1, '#0c0420');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // Faint night-market string lights across the top of the playfield.
+  ctx.fillStyle = 'rgba(255, 209, 102, 0.10)';
+  for (let i = 0; i < 26; i++) {
+    const x = 40 + i * 26;
+    const y = 96 + Math.sin(i * 0.9) * 10;
+    ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function drawBackglass(ctx, game) {
+  ctx.fillStyle = '#0d0620';
+  ctx.fillRect(0, 0, W, 80);
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 26px "Segoe UI", sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('霓虹夜市 · NEON NIGHT MARKET', 18, 34);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 30px "Segoe UI", sans-serif';
+  ctx.fillText(game.score.toLocaleString(), W - 18, 36);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#7ee7ff';
+  ctx.font = 'bold 15px "Segoe UI", sans-serif';
+  const mult = game.multiplier * (game.time < game.multiballUntil ? 2 : 1);
+  ctx.fillText(`SCORE   MULT x${mult}   BALL ${game.ballNumber}   HIGH ${game.high.toLocaleString()}`, 18, 62);
+  ctx.strokeStyle = '#4a2f86';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, 80); ctx.lineTo(W, 80); ctx.stroke();
+}
+
+function drawRamps(ctx, t) {
+  for (const ramp of t.ramps) {
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = '#ffb347';
+    ctx.lineWidth = 16;
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = '#ff9f43';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    ramp.path.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.stroke();
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = '#ffe9a8';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = '#ffb347';
+    ctx.font = 'bold 13px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('RAMP', ramp.enter.x, ramp.enter.y - ramp.enter.r - 6);
+  }
+}
+
+function drawRails(ctx, t) {
+  ctx.save();
+  ctx.strokeStyle = '#8b5cf6';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.shadowColor = '#a78bfa';
+  ctx.shadowBlur = 12;
+  for (const s of t.walls) {
+    ctx.beginPath();
+    ctx.moveTo(s.ax, s.ay);
+    ctx.lineTo(s.bx, s.by);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // Drain label.
+  ctx.fillStyle = '#ff5d73';
+  ctx.font = 'bold 15px "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('▼ DRAIN ▼', 360, 1042);
+}
+
+function drawRollovers(ctx, t, game) {
+  for (const ro of t.rollovers) {
+    const lit = game.lanterns[ro.key];
+    ctx.save();
+    if (lit) { ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 18; }
+    ctx.fillStyle = lit ? '#ffd166' : '#2a1650';
+    ctx.strokeStyle = lit ? '#fff3c4' : '#6b4fa8';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(ro.x, ro.y, ro.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = lit ? '#4a2400' : '#c9b8f0';
+    ctx.font = 'bold 15px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(ro.label, ro.x, ro.y + 5);
+  }
+}
+
+function drawTargets(ctx, t) {
+  for (const tg of t.targets) {
+    ctx.save();
+    if (tg.flash > 0) { ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 20; }
+    ctx.fillStyle = tg.flash > 0 ? '#ffffff' : '#ff5d73';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    roundRect(ctx, tg.x - 14, tg.y - 22, 28, 44, 8);
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 16px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(tg.label, tg.x, tg.y + 6);
+  }
+}
+
+function drawSpinner(ctx, t) {
+  const sp = t.spinner;
+  ctx.save();
+  ctx.translate(sp.x, sp.y);
+  ctx.rotate(sp.angle);
+  ctx.strokeStyle = '#7ee7ff';
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'round';
+  ctx.shadowColor = '#7ee7ff';
+  ctx.shadowBlur = 10;
+  ctx.beginPath(); ctx.moveTo(0, -sp.len / 2); ctx.lineTo(0, sp.len / 2); ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = '#7ee7ff';
+  ctx.beginPath(); ctx.arc(sp.x, sp.y, 4, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawBumpers(ctx, t) {
+  for (const bp of t.bumpers) {
+    const flash = bp.flash > 0 ? bp.flash : 0;
+    ctx.save();
+    ctx.shadowColor = '#ff4040';
+    ctx.shadowBlur = 16 + flash * 26;
+    const g = ctx.createRadialGradient(bp.x - 8, bp.y - 10, 4, bp.x, bp.y, bp.r);
+    g.addColorStop(0, flash > 0.4 ? '#ffffff' : '#ffe9a8');
+    g.addColorStop(0.45, '#ff7a3c');
+    g.addColorStop(1, '#d21f3c');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(bp.x, bp.y, bp.r, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(bp.x, bp.y, bp.r - 2, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#fff3c4';
+    ctx.font = 'bold 12px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('100', bp.x, bp.y + 4);
+  }
+}
+
+function drawSlings(ctx, t) {
+  for (const s of t.slings) {
+    ctx.save();
+    if (s.flash) { ctx.shadowColor = '#7CFC9a'; ctx.shadowBlur = 18; }
+    ctx.fillStyle = s.flash ? '#b8ffce' : '#1d9e6c';
+    ctx.strokeStyle = '#7ee7ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    s.pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawFlippers(ctx, game) {
+  for (const f of [game.flipperL, game.flipperR]) {
+    const tip = f.tip();
+    ctx.save();
+    ctx.strokeStyle = '#2ee6a8';
+    ctx.lineWidth = 17;
+    ctx.lineCap = 'round';
+    ctx.shadowColor = '#2ee6a8';
+    ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.moveTo(f.px, f.py); ctx.lineTo(tip.x, tip.y); ctx.stroke();
+    ctx.strokeStyle = '#eafff5';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(f.px, f.py); ctx.lineTo(tip.x, tip.y); ctx.stroke();
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath(); ctx.arc(f.px, f.py, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawPlunger(ctx, game) {
+  const p = game.table.plunger;
+  ctx.save();
+  ctx.strokeStyle = '#6b4fa8';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(660, 930); ctx.lineTo(660, 1010); ctx.stroke();
+  // Charge meter.
+  const h = 90 * game.charge;
+  ctx.fillStyle = '#2a1650';
+  roundRect(ctx, 668, 900, 14, 90, 7);
+  ctx.fill();
+  if (game.charge > 0) {
+    ctx.fillStyle = game.charge > 0.75 ? '#ff4040' : game.charge > 0.4 ? '#ffd166' : '#2ee6a8';
+    roundRect(ctx, 668, 990 - h, 14, h, 7);
+    ctx.fill();
+  }
+  if (game.state === 'plunger') {
+    ctx.fillStyle = '#ffe9a8';
+    ctx.font = 'bold 13px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('HOLD SPACE', 675, 880);
+  }
+  ctx.restore();
+}
+
+function drawBalls(ctx, game) {
+  for (const b of game.balls) {
+    // Trail.
+    ctx.save();
+    b.trail.forEach((pt, i) => {
+      ctx.globalAlpha = (i / b.trail.length) * 0.25;
+      ctx.fillStyle = '#c9b8f0';
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, b.r * (0.4 + 0.6 * (i / b.trail.length)), 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+    const g = ctx.createRadialGradient(b.x - 4, b.y - 5, 2, b.x, b.y, b.r);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.4, '#d9d9e8');
+    g.addColorStop(1, '#7a7a9e');
+    ctx.save();
+    ctx.shadowColor = '#ffffff';
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#4a4a6e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+
+function drawBanner(ctx, game) {
+  if (!game.banner || game.time > game.bannerUntil) return;
+  const fade = Math.min(1, (game.bannerUntil - game.time) / 0.4);
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.textAlign = 'center';
+  ctx.shadowColor = '#ff40aa';
+  ctx.shadowBlur = 24;
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 44px "Segoe UI", sans-serif';
+  ctx.fillText(game.banner.text, W / 2, 560);
+  if (game.banner.sub) {
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 19px "Segoe UI", sans-serif';
+    ctx.fillText(game.banner.sub, W / 2, 592);
+  }
+  ctx.restore();
+}
+
+function overlay(ctx, alpha) {
+  ctx.fillStyle = `rgba(8, 3, 24, ${alpha})`;
+  ctx.fillRect(0, 80, W, H - 80);
+}
+
+function drawTitle(ctx, game) {
+  overlay(ctx, 0.5);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.shadowColor = '#ff40aa';
+  ctx.shadowBlur = 30;
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 64px "Segoe UI", sans-serif';
+  ctx.fillText('霓虹夜市', W / 2, 330);
+  ctx.shadowColor = '#7ee7ff';
+  ctx.fillStyle = '#7ee7ff';
+  ctx.font = 'bold 34px "Segoe UI", sans-serif';
+  ctx.fillText('NEON NIGHT MARKET', W / 2, 382);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '24px "Segoe UI", sans-serif';
+  ctx.fillText('🏮 Light all 5 lanterns → MULTIBALL 🏮', W / 2, 450);
+  ctx.font = '19px "Segoe UI", sans-serif';
+  ctx.fillStyle = '#d9ccf5';
+  ctx.fillText('← / Z  left flipper      → / M  right flipper', W / 2, 510);
+  ctx.fillText('Hold SPACE to charge the plunger, release to launch', W / 2, 544);
+  ctx.fillText('Bumpers 100 · Ramps 500 · Skill shot +1000', W / 2, 578);
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 26px "Segoe UI", sans-serif';
+  const blink = Math.sin(game.time * 5) > -0.2;
+  if (blink) ctx.fillText('— PRESS SPACE TO START —', W / 2, 650);
+  if (game.high > 0) {
+    ctx.fillStyle = '#b9a5e8';
+    ctx.font = '18px "Segoe UI", sans-serif';
+    ctx.fillText(`HIGH SCORE  ${game.high.toLocaleString()}`, W / 2, 700);
+  }
+  ctx.restore();
+}
+
+function drawGameOver(ctx, game) {
+  overlay(ctx, 0.62);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.shadowColor = '#ff40aa';
+  ctx.shadowBlur = 26;
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 52px "Segoe UI", sans-serif';
+  ctx.fillText('GAME OVER', W / 2, 380);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 34px "Segoe UI", sans-serif';
+  ctx.fillText(`SCORE  ${game.score.toLocaleString()}`, W / 2, 450);
+  ctx.fillStyle = '#7ee7ff';
+  ctx.font = '22px "Segoe UI", sans-serif';
+  ctx.fillText(`HIGH SCORE  ${game.high.toLocaleString()}`, W / 2, 496);
+  ctx.fillStyle = '#d9ccf5';
+  ctx.font = '19px "Segoe UI", sans-serif';
+  ctx.fillText('Thanks for playing the night market!', W / 2, 556);
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 24px "Segoe UI", sans-serif';
+  if (Math.sin(game.time * 5) > -0.2) ctx.fillText('— PRESS SPACE TO PLAY AGAIN —', W / 2, 620);
+  ctx.restore();
+}
+
+function drawPaused(ctx) {
+  ctx.fillStyle = 'rgba(8, 3, 24, 0.6)';
+  ctx.fillRect(0, 80, W, H - 80);
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 40px "Segoe UI", sans-serif';
+  ctx.fillText('PAUSED', W / 2, 540);
+  ctx.restore();
+}

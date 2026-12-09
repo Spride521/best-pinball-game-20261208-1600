@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neon Night Market Pinball — 霓虹夜市弹珠台</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main class="stage">
+  <section class="table-wrap">
+    <canvas id="table" width="720" height="1080" aria-label="Neon Night Market pinball table"></canvas>
+    <div class="table-caption">NEON NIGHT MARKET &middot; 霓虹夜市弹珠台</div>
+  </section>
+  <aside class="panel" aria-label="Score panel">
+    <h1>霓虹夜市<br><span>NEON NIGHT MARKET</span></h1>
+    <p class="tagline">Light all five lanterns to unleash MULTIBALL.</p>
+    <dl class="scores">
+      <div><dt>SCORE</dt><dd id="score">0</dd></div>
+      <div><dt>HIGH SCORE</dt><dd id="high">0</dd></div>
+      <div><dt>MULTIPLIER</dt><dd id="mult">x1</dd></div>
+      <div><dt>BALLS LEFT</dt><dd id="balls">3</dd></div>
+    </dl>
+    <div class="lanterns" id="lanterns" aria-label="Lantern progress">
+      <span data-lantern="0">🏮</span><span data-lantern="1">🏮</span><span data-lantern="2">🏮</span><span data-lantern="3">🏮</span><span data-lantern="4">🏮</span>
+    </div>
+    <p class="lantern-note">Lanterns: 3 top rollovers + 2 side targets</p>
+    <div class="message" id="message">Press SPACE to start</div>
+    <div class="buttons">
+      <button id="startBtn" type="button">▶ START GAME</button>
+      <button id="launchBtn" type="button">⬆ HOLD TO LAUNCH</button>
+      <button id="muteBtn" type="button">🔊 SOUND ON</button>
+    </div>
+    <h2>HOW TO PLAY</h2>
+    <ul class="howto">
+      <li><b>← / Z</b> left flipper &nbsp;·&nbsp; <b>→ / M</b> right flipper (or click the table halves)</li>
+      <li><b>Hold SPACE / ↓</b> to charge the plunger, release to launch</li>
+      <li><b>Bumpers</b> 100 · <b>Slingshots</b> 50 · <b>Rollover</b> 200 · <b>Target</b> 250 · <b>Ramp</b> 500</li>
+      <li>Light all 5 lanterns → <b>MULTIBALL</b> (3 balls, 2&times; points for 30 s)</li>
+      <li>Hit the centre rollover right after a <b>full-power launch</b> for a <b>SKILL SHOT +1000</b></li>
+      <li>3 balls per game — don't let the ball drain! <b>P</b> pause · <b>R</b> restart</li>
+    </ul>
+    <p class="credit">An original game. No network, no libraries — pure canvas &amp; WebAudio.</p>
+  </aside>
+</main>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
