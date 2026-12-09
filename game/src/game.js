@@ -1,7 +1,7 @@
 // game.js — Neon Night Market pinball: game state, scoring, lanterns,
 // multiball, ramp rides, plunger, input and the demo states used for shots.
 
-import { Ball, Flipper, collideSegment, clamp } from './physics.js';
+import { Ball, Flipper, collideSegment, closestOnSegment, clamp } from './physics.js';
 import { buildTable, W, H } from './table.js';
 import { SoundFX } from './audio.js';
 
@@ -28,6 +28,9 @@ export class Game {
     this.ride = null;        // {ramp, t, dur, ball}
     this.stuckTimer = 0;
     this.stuckNudges = 0;
+    this.stuckBall = null;
+    this.lowBall = null;
+    this.lowTimer = 0;
     this.combo = 0;
     this.comboUntil = 0;
     this.multiballUntil = 0;
@@ -48,6 +51,15 @@ export class Game {
     this.state = startPlaying ? 'plunger' : 'title';
     this.charge = 0;
     this.ride = null;
+    // A fresh game is never paused and never half-charged: restarting with
+    // R or Start while paused used to open a frozen game (paused survived).
+    this.paused = false;
+    this.charging = false;
+    this.stuckBall = null;
+    this.stuckTimer = 0;
+    this.stuckNudges = 0;
+    this.lowBall = null;
+    this.lowTimer = 0;
     if (startPlaying) this.serveBall();
     this.syncPanel();
     this.setMessage(startPlaying ? 'Hold SPACE to charge, release to launch!' : 'Press SPACE to start');
@@ -111,11 +123,18 @@ export class Game {
     this.sfx.multiball();
     this.showBanner('🌟 MULTIBALL! 🌟', '3 balls · 2× points for 30 seconds');
     this.setMessage('MULTIBALL! Keep all three balls alive!');
-    const p = this.table.plunger;
-    for (let k = 0; k < 2; k++) {
-      const b = new Ball(p.x - 14 + k * 28, p.y - 30 - k * 40);
-      b.vx = (k === 0 ? -260 : 260);
-      b.vy = -900;
+    // Spawn the two extra balls inside the main playfield, clear of every
+    // wall and of the plunger lane, with diverging upward trajectories so
+    // the flippers can meet them. (They used to spawn in the lane, one of
+    // them embedded in the outer wall, and could never reach the orbit.)
+    const spawns = [
+      { x: 290, y: 300, vx: -240, vy: -260 },
+      { x: 430, y: 300, vx: 240, vy: -260 },
+    ];
+    for (const s of spawns) {
+      const b = new Ball(s.x, s.y);
+      b.vx = s.vx;
+      b.vy = s.vy;
       this.balls.push(b);
     }
     this.syncPanel();
@@ -162,6 +181,8 @@ export class Game {
     b.vx = 0;
     b.x = this.table.plunger.x;
     b.launchPower = power;
+    // Only this ball, launched at (near-)full power, can earn the skill shot.
+    b.skillEligible = power >= 0.8;
     this.state = 'playing';
     this.launchTimer = this.time + 3.5;
     this.charge = 0;
@@ -211,7 +232,10 @@ export class Game {
     }
     if (this.state !== 'playing' && this.state !== 'plunger') return;
 
-    // Ramp ride: the ball follows the tube, physics paused for it.
+    // Ramp / orbit ride: only the riding ball follows the tube; every other
+    // ball keeps its physics step and drain check below (a ride used to
+    // freeze the whole table, multiball included).
+    const rideBall = this.ride ? this.ride.ball : null;
     if (this.ride) {
       const r = this.ride;
       r.t += dt / r.dur;
@@ -234,13 +258,13 @@ export class Game {
         }
         this.ride = null;
       }
-      return;
     }
 
     const sub = 4;
     const sdt = dt / sub;
     for (let s = 0; s < sub; s++) {
       for (const b of this.balls) {
+        if (b === rideBall && this.ride) continue;
         b.step(sdt);
         this.collideBall(b);
         // Safety net: a ball must never leave the table shell.
@@ -249,15 +273,21 @@ export class Game {
         if (b.y < 91) { b.y = 91; b.vy = Math.abs(b.vy); }
       }
       for (const b of this.balls) {
+        if (b === rideBall && this.ride) continue;
         this.flipperL.collide(b);
         this.flipperR.collide(b);
       }
     }
 
     this.checkScoring();
+    this.checkLaneReturn();
     this.checkDrain();
     this.checkStuck(dt);
+    this.checkLowZone(dt);
     if (this.time > this.comboUntil && this.combo !== 0) { this.combo = 0; this.multiplier = 1; this.syncPanel(); }
+    // The 2x multiball window can expire with no other panel refresh, which
+    // used to leave the old multiplier on the side panel.
+    if (this.multiballUntil !== 0 && this.time > this.multiballUntil) { this.multiballUntil = 0; this.syncPanel(); }
     if (this.table.spinner.cooldown > 0) this.table.spinner.cooldown -= dt;
     if (Math.abs(this.table.spinner.spin) > 0.1) {
       this.table.spinner.angle += this.table.spinner.spin * dt;
@@ -291,7 +321,10 @@ export class Game {
         this.lightLantern(ro.key);
         this.addPoints(200, 'ROLLOVER +200');
         this.sfx.rollover();
-        if (this.time < this.launchTimer && ro.key === 1) {
+        // SKILL SHOT: only the ball that was launched at (near-)full power,
+        // inside the launch window, through the centre rollover.
+        if (b.skillEligible && this.time < this.launchTimer && ro.key === 1) {
+          b.skillEligible = false;
           this.addPoints(1000, 'SKILL SHOT +1000!');
           this.sfx.skill();
         }
@@ -350,7 +383,7 @@ export class Game {
     // Full power stops at the top and drops through the centre lane.
     // Triggered well before the ball can touch the arc's chords.
     if (!this.ride && b.x > 655 && b.y < 430 && b.vy < -100) {
-      const full = (b.launchPower ?? 1) >= 0.8;
+      const full = (b.launchPower ?? 0) >= 0.8;
       this.ride = full
         ? { ramp: { path: this.table.orbitTopPath, key: 'orbit-top' }, t: 0, dur: 0.5, ball: b, exitVx: 0, exitVy: 160 }
         : { ramp: { path: this.table.orbitPath, key: 'orbit' }, t: 0, dur: 0.95, ball: b };
@@ -373,19 +406,24 @@ export class Game {
 
   checkDrain() {
     const alive = [];
+    let drained = 0;
     for (const b of this.balls) {
-      if (b.y > this.table.drainY || b.y > H + 40 || b.x < -40 || b.x > W + 40) {
-        // Ball drained (only counts while playing, not on the plunger lane).
-        if (this.state === 'playing') {
-          this.sfx.drain();
-          this.showBanner('BALL DRAINED', this.ballsLeft > 1 ? `${this.ballsLeft - 1} ball${this.ballsLeft - 1 === 1 ? '' : 's'} left` : 'Last ball!');
-        }
-      } else alive.push(b);
+      if (b.y > this.table.drainY || b.y > H + 40 || b.x < -40 || b.x > W + 40) drained++;
+      else alive.push(b);
     }
-    if (alive.length !== this.balls.length) {
-      this.balls = alive;
-      if (this.balls.length === 0) this.nextBall();
+    if (drained === 0) return;
+    if (this.state === 'playing') {
+      this.sfx.drain();
+      // Reserves only drop when the last active ball drains (nextBall), so
+      // while balls are still in play the forecast is the balls still alive.
+      if (alive.length > 0) {
+        this.showBanner('BALL DRAINED', `${alive.length} ball${alive.length === 1 ? '' : 's'} still in play`);
+      } else {
+        this.showBanner('BALL DRAINED', this.ballsLeft > 1 ? `${this.ballsLeft - 1} ball${this.ballsLeft - 1 === 1 ? '' : 's'} left` : 'Last ball!');
+      }
     }
+    this.balls = alive;
+    if (this.balls.length === 0) this.nextBall();
   }
 
   nextBall() {
@@ -404,26 +442,95 @@ export class Game {
     }
   }
 
+  // A ball that settles on the plunger-lane floor after a weak launch (or
+  // rolls in from the playfield floor) can never drain, so send it back to
+  // the plunger for another charge instead of leaving the game soft-locked.
+  checkLaneReturn() {
+    if (this.state !== 'playing') return;
+    for (const b of [...this.balls]) {
+      if (this.ride && b === this.ride.ball) continue;
+      if (b.x > 662 && b.y > 990 && b.speed() < 40) this.returnBallToPlunger(b);
+    }
+  }
+
+  returnBallToPlunger(b, bannerText = 'WEAK LAUNCH', bannerSub = 'Hold SPACE to charge and try again') {
+    if (this.balls.length > 1) {
+      // Multiball: just drop the stranded spare, the rest stay in play.
+      this.balls = this.balls.filter((x) => x !== b);
+      this.showBanner('BALL SAVED', 'Stranded ball returned');
+      return;
+    }
+    this.balls = [];
+    this.serveBall();
+    this.showBanner(bannerText, bannerSub);
+    this.setMessage('Hold SPACE to charge, release to launch!');
+  }
+
+  // True when the ball is resting on a flipper capsule: a cradled ball is
+  // playable, not stuck, and must not be nudged away.
+  onFlipper(b) {
+    for (const f of [this.flipperL, this.flipperR]) {
+      const tip = f.tip();
+      const c = closestOnSegment(b.x, b.y, f.px, f.py, tip.x, tip.y);
+      if (Math.hypot(b.x - c.x, b.y - c.y) < b.r + f.thick + 4) return true;
+    }
+    return false;
+  }
+
+  // A ball that lingers in the bottom 200 px without draining or being
+  // flipped back up is stalled: the flat floor has no friction, so a slow
+  // ball can roll along it for a minute and never reach the drain gap.
+  // (checkStuck alone misses it — a rolling ball is never "slow" enough.)
+  // Eight seconds down low with no progress is a stall, not a cradle.
+  checkLowZone(dt) {
+    if (this.state !== 'playing') { this.lowTimer = 0; this.lowBall = null; return; }
+    let low = null;
+    for (const b of this.balls) {
+      if (this.ride && b === this.ride.ball) continue;
+      if (b.y > 880) { low = b; break; }
+    }
+    if (!low) { this.lowTimer = 0; this.lowBall = null; return; }
+    if (this.lowBall !== low) { this.lowBall = low; this.lowTimer = 0; }
+    this.lowTimer += dt;
+    if (this.lowTimer > 8) {
+      this.lowTimer = 0;
+      this.lowBall = null;
+      this.returnBallToPlunger(low, 'BALL SAVED', 'Stuck down low — back to the plunger');
+    }
+  }
+
   checkStuck(dt) {
-    if (this.state !== 'playing' || this.balls.length === 0 || this.ride) return;
-    const b = this.balls[0];
-    const slow = b.speed() < 25 && b.y < 900;
-    if (slow) {
-      this.stuckTimer += dt;
-      if (this.stuckTimer > 2.5) {
-        this.stuckTimer = 0;
-        this.stuckNudges += 1;
-        if (this.stuckNudges >= 2) {
-          this.stuckNudges = 0;
-          b.x = this.table.plunger.x; b.y = this.table.plunger.y - 60;
-          b.vx = 0; b.vy = -500;
-          this.showBanner('BALL SAVED', 'Back to the plunger lane');
-        } else {
-          b.vy = -420; b.vx = (Math.random() - 0.5) * 300;
-          this.showBanner('NUDGE!', 'The table gives the ball a shake');
-        }
+    if (this.state !== 'playing' || this.balls.length === 0) return;
+    // Any ball can get stranded (lane floor, lower shelves, floor corners),
+    // not just balls[0] and not just above y=900; the riding ball is exempt
+    // while on its tube, and a ball cradled on a flipper is playable.
+    let stuck = null;
+    for (const b of this.balls) {
+      if (this.ride && b === this.ride.ball) continue;
+      if (this.onFlipper(b)) continue;
+      if (b.speed() < 25) { stuck = b; break; }
+    }
+    if (!stuck) { this.stuckTimer = 0; this.stuckBall = null; return; }
+    if (this.stuckBall !== stuck) { this.stuckBall = stuck; this.stuckTimer = 0; }
+    this.stuckTimer += dt;
+    if (this.stuckTimer > 2.5) {
+      this.stuckTimer = 0;
+      this.stuckNudges += 1;
+      if (stuck.x > 660) {
+        // Stranded in the plunger lane: back to the plunger, not a nudge.
+        this.stuckNudges = 0;
+        this.stuckBall = null;
+        this.returnBallToPlunger(stuck);
+      } else if (this.stuckNudges >= 2) {
+        this.stuckNudges = 0;
+        stuck.x = this.table.plunger.x; stuck.y = this.table.plunger.y - 60;
+        stuck.vx = 0; stuck.vy = -500;
+        this.showBanner('BALL SAVED', 'Back to the plunger lane');
+      } else {
+        stuck.vy = -420; stuck.vx = (Math.random() - 0.5) * 300;
+        this.showBanner('NUDGE!', 'The table gives the ball a shake');
       }
-    } else this.stuckTimer = 0;
+    }
   }
 
   // ---- demo states (for screenshots / testing) -----------------------------
@@ -445,17 +552,34 @@ export class Game {
     this.reset(true);
     this.state = 'playing';
     this.score = kind === 'multiball' ? 48300 : 12450;
+    this.high = Math.max(this.high, this.score);
     this.combo = 3; this.multiplier = 3; this.comboUntil = this.time + 10;
     this.lanterns = kind === 'multiball' ? [true, true, true, true, true] : [true, false, true, false, false];
-    const b1 = new Ball(360, 620); b1.vx = 320; b1.vy = -640;
-    const b2 = new Ball(300, 500); b2.vx = -240; b2.vy = 420;
+    // Play demo: one ball fired up-field so the shot shows live action.
+    // Multiball demo: gentle velocities so no ball reaches a scorer in the
+    // first second and overwrites the MULTIBALL banner before the shot.
+    const b1 = new Ball(360, 620);
+    const b2 = new Ball(300, 500);
+    if (kind === 'multiball') {
+      b1.vx = 0; b1.vy = -150;
+      b2.vx = -100; b2.vy = 0;
+    } else {
+      b1.vx = 320; b1.vy = -640;
+      b2.vx = -240; b2.vy = 420;
+    }
     this.balls = kind === 'multiball' ? [b1, b2, new Ball(430, 420)] : [b1];
     if (kind === 'multiball') {
-      this.balls[2].vx = 180; this.balls[2].vy = -520;
+      this.balls[2].vx = 0; this.balls[2].vy = -150;
       this.multiballUntil = this.time + 22;
+      // The seed score is already past 25,000: without this the first
+      // scoring event would fire the EXTRA BALL banner over the MULTIBALL
+      // banner in the demo shot.
+      this.extraBallAwarded = true;
       this.showBanner('🌟 MULTIBALL! 🌟', '3 balls · 2× points');
+      this.setMessage('MULTIBALL! Keep all three balls alive!');
     } else {
       this.showBanner('COMBO x3', 'Keep the bumpers ringing!');
+      this.setMessage('Ball in play — keep it alive!');
     }
     this.syncPanel();
   }

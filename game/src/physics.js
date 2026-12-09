@@ -79,10 +79,13 @@ export class Flipper {
     this.side = side;
     this.len = 86;
     this.thick = 9;
+    // At rest the tips sit just below the pivots, so a ball cradles toward
+    // the centre instead of rolling outward off the flipper (tips used to
+    // sit ~41 px above the pivots).
     if (side === 'left') {
-      this.rest = -0.50; this.active = -1.12;
+      this.rest = 0.10; this.active = -1.12;
     } else {
-      this.rest = Math.PI + 0.50; this.active = Math.PI + 1.12;
+      this.rest = Math.PI - 0.10; this.active = Math.PI + 1.12;
     }
     this.angle = this.rest;
     this.omega = 0;       // rad/s, current angular velocity
