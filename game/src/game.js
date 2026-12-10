@@ -206,8 +206,14 @@ export class Game {
     b.vx = 0;
     b.x = this.table.plunger.x;
     b.launchPower = power;
-    // Only this ball, launched at (near-)full power, can earn the skill shot.
-    b.skillEligible = power >= 0.8;
+    // Skill shot: only a launch released inside the visible gold charge
+    // window (72%-88%) can earn it. Holding to full power used to be the
+    // winning move (power >= 0.8); now 90%+ overshoots the window and
+    // earns nothing, so the first ball is a timing shot. The window still
+    // rides the orbit-top into the centre lane (power 0.818-0.922 >= 0.8),
+    // and the bonus still only pays when the ball really passes the
+    // centre rollover below.
+    b.skillEligible = this.charge >= 0.72 && this.charge <= 0.88;
     this.state = 'playing';
     this.launchTimer = this.time + 3.5;
     this.charge = 0;
@@ -353,8 +359,10 @@ export class Game {
         this.lightLantern(ro.key);
         this.addPoints(200, 'ROLLOVER +200');
         this.sfx.rollover();
-        // SKILL SHOT: only the ball that was launched at (near-)full power,
-        // inside the launch window, through the centre rollover.
+        // SKILL SHOT: only the ball that was launched inside the 72%-88%
+        // charge window, inside the launch window, through the centre
+        // rollover. A 90%+ launch still rides the orbit-top through here
+        // but is not eligible, so it scores the plain rollover only.
         if (b.skillEligible && this.time < this.launchTimer && ro.key === 1) {
           b.skillEligible = false;
           this.addPoints(1000, 'SKILL SHOT +1000!');

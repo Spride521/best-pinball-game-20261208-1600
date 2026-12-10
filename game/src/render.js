@@ -51,6 +51,25 @@ function drawBackdrop(ctx) {
     const y = 96 + Math.sin(i * 0.9) * 10;
     ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
   }
+  // Low-contrast stall-awning texture across the mid-lower field: faint
+  // scalloped rows along the side margins only (x 36-140 and 580-652),
+  // so the ball lanes, the flipper zone and the drain stay clear.
+  ctx.fillStyle = 'rgba(255, 209, 102, 0.045)';
+  for (const [x0, x1] of [[36, 140], [580, 652]]) {
+    for (let y = 814; y <= 950; y += 34) {
+      for (let x = x0; x < x1; x += 26) {
+        ctx.beginPath(); ctx.arc(x + 13, y, 12, 0, Math.PI); ctx.fill();
+      }
+    }
+  }
+  ctx.fillStyle = 'rgba(139, 92, 246, 0.04)';
+  for (const [x0, x1] of [[36, 140], [580, 652]]) {
+    for (let y = 831; y <= 950; y += 34) {
+      for (let x = x0; x < x1; x += 26) {
+        ctx.beginPath(); ctx.arc(x + 13, y, 12, 0, Math.PI); ctx.fill();
+      }
+    }
+  }
 }
 
 function drawBackglass(ctx, game) {
@@ -69,6 +88,14 @@ function drawBackglass(ctx, game) {
   ctx.font = 'bold 15px "Segoe UI", sans-serif';
   const mult = game.multiplier * (game.time < game.multiballUntil ? 2 : 1);
   ctx.fillText(`SCORE   MULT x${mult}   BALL ${game.ballNumber}   HIGH ${game.high.toLocaleString()}`, 18, 62);
+  // Lantern progress, centred on the score line between the score block
+  // and the order readout: the five targets share one numbered set, and
+  // the table itself shows how far the multiball goal is (n/5).
+  const litCount = game.lanterns.filter(Boolean).length;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = litCount === 5 ? '#ffd166' : '#ffe9a8';
+  ctx.font = 'bold 15px "Segoe UI", sans-serif';
+  ctx.fillText(`🏮 ${litCount}/5 → MULTIBALL`, 440, 62);
   // Right side of the score line: the night-market order (next stop, time
   // left, bonus) while one is lit, or the start hint on the title screen.
   const order = game.orders ? game.orders.status(game.time) : null;
@@ -88,21 +115,61 @@ function drawBackglass(ctx, game) {
 }
 
 function drawRamps(ctx, t, game) {
+  // The two ramps are drawn as raised bridges, not flat tubes: a dark
+  // drop shadow, gold side rails, and a muted bronze deck (kept darker
+  // than the ball so the steel ball keeps its contrast). rampL is drawn
+  // first and rampR second, so at the top crossing (~340,170) the upper
+  // bridge deck stays continuous and its shadow falls on the lower deck.
+  const trace = (pts) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+  };
   for (const ramp of t.ramps) {
     ctx.save();
-    ctx.globalAlpha = 0.5;
-    ctx.strokeStyle = '#ffb347';
-    ctx.lineWidth = 16;
     ctx.lineJoin = 'round';
-    ctx.shadowColor = '#ff9f43';
-    ctx.shadowBlur = 14;
-    ctx.beginPath();
-    ramp.path.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.lineCap = 'round';
+    // Drop shadow, offset down-right: the bridge floats above the table.
+    ctx.save();
+    ctx.translate(5, 7);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.lineWidth = 22;
+    trace(ramp.path);
     ctx.stroke();
+    ctx.restore();
+    // Side rails: a wide gold stroke whose edges peek out past the deck.
+    ctx.strokeStyle = '#ffd166';
     ctx.globalAlpha = 0.9;
-    ctx.strokeStyle = '#ffe9a8';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 21;
+    trace(ramp.path);
     ctx.stroke();
+    // Bridge deck: muted bronze, deliberately darker than the old glowing
+    // tube so the ball (white steel) still reads first at thumbnail size.
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#8a6d2f';
+    ctx.lineWidth = 15;
+    trace(ramp.path);
+    ctx.stroke();
+    // Faint centre sheen, so the deck reads as a surface, not a flat bar.
+    ctx.strokeStyle = 'rgba(255, 233, 168, 0.35)';
+    ctx.lineWidth = 2;
+    trace(ramp.path);
+    ctx.stroke();
+    ctx.restore();
+    // Exit nozzle over the opposite flipper: a short downward funnel and
+    // a chevron, so the ball visibly drops out of the bridge onto the bat.
+    const ex = ramp.exit;
+    ctx.save();
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ex.x - 10, ex.y - 4); ctx.lineTo(ex.x - 5, ex.y + 16);
+    ctx.moveTo(ex.x + 10, ex.y - 4); ctx.lineTo(ex.x + 5, ex.y + 16);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(ex.x, ex.y + 26); ctx.lineTo(ex.x - 6, ex.y + 14); ctx.lineTo(ex.x + 6, ex.y + 14);
+    ctx.closePath(); ctx.fill();
     ctx.restore();
     // Stall doorway over the mouth: an arch with an upward arrow and the
     // stall sign on the lintel, so the ramp reads as a place with a price,
@@ -157,6 +224,19 @@ function drawRails(ctx, t) {
     ctx.stroke();
   }
   ctx.restore();
+  // Drain slot: a dark recessed channel between the flipper pivots, with
+  // a red upper lip and a violet lower lip, so the drain reads as a hole
+  // even with the DRAIN label covered.
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+  roundRect(ctx, 258, 1004, 204, 26, 9);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 93, 115, 0.75)';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(262, 1006); ctx.lineTo(458, 1006); ctx.stroke();
+  ctx.strokeStyle = 'rgba(139, 92, 246, 0.55)';
+  ctx.beginPath(); ctx.moveTo(262, 1028); ctx.lineTo(458, 1028); ctx.stroke();
+  ctx.restore();
   // Drain label.
   ctx.fillStyle = '#ff5d73';
   ctx.font = 'bold 15px "Segoe UI", sans-serif';
@@ -178,6 +258,18 @@ function drawRollovers(ctx, t, game) {
     ctx.font = 'bold 15px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(ro.label, ro.x, ro.y + 5);
+    // Numbered lamp badge (1-3 of the shared 1-5 set): the rollovers and
+    // the two standup targets share one numbering, matched by the n/5
+    // progress in the backglass.
+    ctx.save();
+    ctx.fillStyle = lit ? '#ffd166' : '#2a1650';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(ro.x + 12, ro.y - 12, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = lit ? '#4a2400' : '#ffe9a8';
+    ctx.font = 'bold 10px "Segoe UI", sans-serif';
+    ctx.fillText(String(ro.key + 1), ro.x + 12, ro.y - 8.5);
+    ctx.restore();
   }
 }
 
@@ -199,6 +291,17 @@ function drawTargets(ctx, t, game) {
     ctx.font = 'bold 16px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(tg.label, tg.x, tg.y + 6);
+    // Numbered lamp badge (4-5 of the shared 1-5 set), top-right of the
+    // target, gold when its lantern is lit.
+    ctx.save();
+    ctx.fillStyle = lit ? '#ffd166' : '#2a1650';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(tg.x + 13, tg.y - 24, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = lit ? '#4a2400' : '#ffe9a8';
+    ctx.font = 'bold 10px "Segoe UI", sans-serif';
+    ctx.fillText(String(tg.key + 1), tg.x + 13, tg.y - 20.5);
+    ctx.restore();
   }
 }
 
@@ -276,20 +379,44 @@ function drawSlings(ctx, t) {
 }
 
 function drawFlippers(ctx, game) {
+  // A flipper is a solid bat, not a flat line: a short drop shadow, a
+  // dark rubber edge wider than the body, a green body with a top
+  // highlight, and a silver metal pivot cap with a rim and a glint.
   for (const f of [game.flipperL, game.flipperR]) {
     const tip = f.tip();
     ctx.save();
-    ctx.strokeStyle = '#2ee6a8';
-    ctx.lineWidth = 17;
     ctx.lineCap = 'round';
+    // Drop shadow, offset down-right.
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.lineWidth = 19;
+    ctx.beginPath(); ctx.moveTo(f.px + 4, f.py + 5); ctx.lineTo(tip.x + 4, tip.y + 5); ctx.stroke();
+    // Rubber edge.
+    ctx.strokeStyle = '#0b2e24';
+    ctx.lineWidth = 21;
+    ctx.beginPath(); ctx.moveTo(f.px, f.py); ctx.lineTo(tip.x, tip.y); ctx.stroke();
+    // Body.
+    ctx.strokeStyle = '#2ee6a8';
+    ctx.lineWidth = 15;
     ctx.shadowColor = '#2ee6a8';
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 10;
     ctx.beginPath(); ctx.moveTo(f.px, f.py); ctx.lineTo(tip.x, tip.y); ctx.stroke();
-    ctx.strokeStyle = '#eafff5';
-    ctx.lineWidth = 5;
-    ctx.beginPath(); ctx.moveTo(f.px, f.py); ctx.lineTo(tip.x, tip.y); ctx.stroke();
-    ctx.fillStyle = '#ffd166';
-    ctx.beginPath(); ctx.arc(f.px, f.py, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    // Top highlight, shifted 4 px up from the centre line.
+    ctx.strokeStyle = 'rgba(234, 255, 245, 0.9)';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(f.px, f.py - 4); ctx.lineTo(tip.x, tip.y - 4); ctx.stroke();
+    // Metal pivot cap.
+    const cap = ctx.createRadialGradient(f.px - 3, f.py - 4, 1, f.px, f.py, 11);
+    cap.addColorStop(0, '#ffffff');
+    cap.addColorStop(0.5, '#c9ccd6');
+    cap.addColorStop(1, '#6a6e7e');
+    ctx.fillStyle = cap;
+    ctx.beginPath(); ctx.arc(f.px, f.py, 11, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#3a3d4a';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(f.px, f.py, 11, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.beginPath(); ctx.arc(f.px - 3, f.py - 4, 2.5, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
 }
@@ -300,21 +427,45 @@ function drawPlunger(ctx, game) {
   ctx.strokeStyle = '#6b4fa8';
   ctx.lineWidth = 3;
   ctx.beginPath(); ctx.moveTo(660, 930); ctx.lineTo(660, 1010); ctx.stroke();
-  // Charge meter.
+  // Charge meter. The skill-shot window (72%-88% charge) is a gold zone
+  // on the track: y 910.8-925.2 of the 900-990 meter. The fill is coloured
+  // by zone — green below, bright gold inside, red above — so a glance
+  // says whether the release was early, in the window, or late.
   const h = 90 * game.charge;
   ctx.fillStyle = '#2a1650';
   roundRect(ctx, 668, 900, 14, 90, 7);
   ctx.fill();
+  // Gold zone wash (visible while the charge is still below the window).
+  ctx.fillStyle = 'rgba(255, 209, 102, 0.20)';
+  ctx.fillRect(668, 910.8, 14, 14.4);
   if (game.charge > 0) {
-    ctx.fillStyle = game.charge > 0.75 ? '#ff4040' : game.charge > 0.4 ? '#ffd166' : '#2ee6a8';
+    ctx.fillStyle = game.charge > 0.88 ? '#ff4040'
+      : game.charge >= 0.72 ? '#ffd166'
+      : game.charge > 0.4 ? '#d9a441' : '#2ee6a8';
+    if (game.charge >= 0.72 && game.charge <= 0.88) {
+      ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 10;
+    }
     roundRect(ctx, 668, 990 - h, 14, h, 7);
     ctx.fill();
+    ctx.shadowBlur = 0;
   }
+  // Gold zone bracket: outline + end ticks, drawn last so it stays
+  // visible over the fill at any charge.
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(668, 910.8, 14, 14.4);
+  ctx.beginPath();
+  ctx.moveTo(682, 910.8); ctx.lineTo(689, 910.8);
+  ctx.moveTo(682, 925.2); ctx.lineTo(689, 925.2);
+  ctx.stroke();
   if (game.state === 'plunger') {
     ctx.fillStyle = '#ffe9a8';
     ctx.font = 'bold 13px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('HOLD SPACE', 675, 880);
+    ctx.fillStyle = '#ffd166';
+    ctx.font = 'bold 11px "Segoe UI", sans-serif';
+    ctx.fillText('GOLD = SKILL', 675, 864);
   }
   ctx.restore();
 }

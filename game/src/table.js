@@ -95,10 +95,17 @@ export function buildTable() {
     { x: 465, y: 318, r: 15, key: 2, label: 'N' },
   ];
 
-  // Standup targets on the left wall (lanterns 4-5).
+  // Standup targets on the left wall (lanterns 4-5). E used to sit at
+  // (58,640): the (30,700)->(92,640) guide passes 23.6 px from its
+  // centre — inside its 30 px hit zone — and a real left-flipper shot
+  // aimed at it from below grazes the guide first (min 12 px) and never
+  // reaches it (0/3 on every cradle/roll-back line in the sim). E now
+  // sits at (58,780): the guide is 84.8 px away, and three repeatable
+  // left-flipper shots hit it 3/3 — cradled tip shot, roll-back shot,
+  // and the same lines' return down the left wall.
   const targets = [
     { x: 58, y: 560, r: 19, key: 3, label: 'T', lit: false, flash: 0 },
-    { x: 58, y: 640, r: 19, key: 4, label: 'E', lit: false, flash: 0 },
+    { x: 58, y: 780, r: 19, key: 4, label: 'E', lit: false, flash: 0 },
   ];
 
   // Slingshots: triangles above the inlanes that kick the ball away.
