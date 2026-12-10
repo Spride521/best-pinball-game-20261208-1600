@@ -8,6 +8,48 @@ import { SoundFX } from './audio.js';
 
 export const STATES = ['title', 'plunger', 'playing', 'gameover'];
 
+// ---- arc-length ride helpers (scoring ramps only) -------------------------
+// The old ride stepped through path points by index, so the ball teleported
+// from its real entry point to the mouth on the first frame and ran at
+// uneven speed (the path's bezier samples are not evenly spaced). These
+// helpers let a ramp ride advance by cumulative arc length instead, along
+// an entry path that starts at the ball's true entry point and joins the
+// tube just past the mouth, at one steady speed.
+function arcTable(pts) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  }
+  return { cum, total: cum[cum.length - 1] };
+}
+
+function pointAtArc(pts, table, s) {
+  s = clamp(s, 0, table.total);
+  let lo = 0, hi = table.cum.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (table.cum[mid] <= s) lo = mid; else hi = mid - 1;
+  }
+  const i = Math.min(lo, pts.length - 2);
+  const segLen = table.cum[i + 1] - table.cum[i] || 1;
+  const f = (s - table.cum[i]) / segLen;
+  return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * f, y: pts[i].y + (pts[i + 1].y - pts[i].y) * f };
+}
+
+// Arc length of the point on the path nearest (x, y).
+function nearestArc(pts, table, x, y) {
+  let bestD2 = Infinity, bestS = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const c = closestOnSegment(x, y, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y);
+    const d2 = (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestS = table.cum[i] + c.t * (table.cum[i + 1] - table.cum[i]);
+    }
+  }
+  return bestS;
+}
+
 export class Game {
   constructor(canvas, panel) {
     this.canvas = canvas;
@@ -28,7 +70,7 @@ export class Game {
     this.charge = 0;         // plunger charge 0..1
     this.charging = false;
     this.launchTimer = 0;    // window for the skill shot
-    this.ride = null;        // {ramp, t, dur, ball}
+    this.ride = null;        // {ramp, t, dur, ball} (+arc fields on ramp rides)
     this.lowBall = null;
     this.lowTimer = 0;
     this.combo = 0;
@@ -271,11 +313,38 @@ export class Game {
       const r = this.ride;
       r.t += dt / r.dur;
       const pts = r.ramp.path;
-      const f = clamp(r.t, 0, 1) * (pts.length - 1);
-      const i = Math.min(Math.floor(f), pts.length - 2);
-      const fr = f - i;
-      r.ball.x = pts[i].x + (pts[i + 1].x - pts[i].x) * fr;
-      r.ball.y = pts[i].y + (pts[i + 1].y - pts[i].y) * fr;
+      if (r.arc) {
+        // Scoring-ramp ride (v4): advance by arc length along the entry
+        // path built at trigger time — true entry point first, then the
+        // tube — at one steady speed. The orbit rides keep the old index
+        // interpolation below; they share `ride` but are not scoring
+        // ramps and are left untouched.
+        const s = r.table.total * clamp(r.t, 0, 1);
+        const p = pointAtArc(r.pts, r.table, s);
+        r.ball.x = p.x;
+        r.ball.y = p.y;
+        // Tangent velocity, so the ball's speed reads true mid-ride.
+        const p2 = pointAtArc(r.pts, r.table, Math.min(s + 2, r.table.total));
+        const tl = Math.hypot(p2.x - p.x, p2.y - p.y) || 1;
+        const speed = r.table.total / r.dur;
+        r.ball.vx = ((p2.x - p.x) / tl) * speed;
+        r.ball.vy = ((p2.y - p.y) / tl) * speed;
+        // Trail: Ball.step() is skipped for the riding ball, which used to
+        // freeze a stale trail behind it. Write one trail point per
+        // physics substep, as step() does, spread along this frame's move.
+        for (let k = 1; k <= 4; k++) {
+          const f = k / 4;
+          r.ball.trail.push({ x: r.px + (r.ball.x - r.px) * f, y: r.py + (r.ball.y - r.py) * f });
+          if (r.ball.trail.length > 14) r.ball.trail.shift();
+        }
+        r.px = r.ball.x; r.py = r.ball.y;
+      } else {
+        const f = clamp(r.t, 0, 1) * (pts.length - 1);
+        const i = Math.min(Math.floor(f), pts.length - 2);
+        const fr = f - i;
+        r.ball.x = pts[i].x + (pts[i + 1].x - pts[i].x) * fr;
+        r.ball.y = pts[i].y + (pts[i + 1].y - pts[i].y) * fr;
+      }
       if (r.t >= 1) {
         if (r.exitVx !== undefined) {
           r.ball.vx = r.exitVx;
@@ -412,10 +481,25 @@ export class Game {
       this.sfx.target();
     }
     // Ramp entrances: ball moving up through the mouth rides the tube.
+    // v4: the ride follows an entry path that starts at the ball's true
+    // position and joins the tube just past the entry point, advanced by
+    // arc length at one steady speed — no jump at the mouth, no surge
+    // while merging in. Only the two scoring ramps get this — the orbit
+    // ride below keeps the old index interpolation.
     if (!this.ride) {
       for (const ramp of this.table.ramps) {
         if (b.vy < -120 && Math.hypot(b.x - ramp.enter.x, b.y - ramp.enter.y) < ramp.enter.r) {
-          this.ride = { ramp, t: 0, dur: 0.95, ball: b };
+          const table = arcTable(ramp.path);
+          const s0 = Math.min(nearestArc(ramp.path, table, b.x, b.y), table.total - 1);
+          const pts = [{ x: b.x, y: b.y }];
+          for (let i = 0; i < ramp.path.length; i++) {
+            if (table.cum[i] >= s0 + 15) pts.push(ramp.path[i]);
+          }
+          if (pts.length < 2) pts.push(...ramp.path);
+          this.ride = {
+            ramp, t: 0, dur: 0.95, ball: b, arc: true,
+            pts, table: arcTable(pts), px: b.x, py: b.y,
+          };
           this.addPoints(500, 'RAMP +500');
           // Night-market order: completing one ramp lights the opposite
           // ramp for 8 s; hitting the lit ramp pays a 2,000 base bonus.
