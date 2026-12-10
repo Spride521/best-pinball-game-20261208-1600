@@ -90,12 +90,16 @@ function drawBackglass(ctx, game) {
   ctx.fillText(`SCORE   MULT x${mult}   BALL ${game.ballNumber}   HIGH ${game.high.toLocaleString()}`, 18, 62);
   // Lantern progress, centred on the score line between the score block
   // and the order readout: the five targets share one numbered set, and
-  // the table itself shows how far the multiball goal is (n/5).
+  // the table itself shows how far the multiball goal is (n/5). Only
+  // during a game: on the title screen the right side carries
+  // "PRESS SPACE TO START" and the two would run together.
   const litCount = game.lanterns.filter(Boolean).length;
-  ctx.textAlign = 'center';
-  ctx.fillStyle = litCount === 5 ? '#ffd166' : '#ffe9a8';
-  ctx.font = 'bold 15px "Segoe UI", sans-serif';
-  ctx.fillText(`🏮 ${litCount}/5 → MULTIBALL`, 440, 62);
+  if (game.state === 'playing' || game.state === 'plunger') {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = litCount === 5 ? '#ffd166' : '#ffe9a8';
+    ctx.font = 'bold 15px "Segoe UI", sans-serif';
+    ctx.fillText(`🏮 ${litCount}/5 → MULTIBALL`, 440, 62);
+  }
   // Right side of the score line: the night-market order (next stop, time
   // left, bonus) while one is lit, or the start hint on the title screen.
   const order = game.orders ? game.orders.status(game.time) : null;
