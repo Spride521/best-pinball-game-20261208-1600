@@ -3,6 +3,7 @@
 
 import { Ball, Flipper, collideSegment, closestOnSegment, clamp } from './physics.js';
 import { buildTable, W, H } from './table.js';
+import { createRampOrders } from './ramp-orders.js';
 import { SoundFX } from './audio.js';
 
 export const STATES = ['title', 'plunger', 'playing', 'gameover'];
@@ -17,6 +18,8 @@ export class Game {
     this.flipperL = new Flipper(this.table.flipperL.x, this.table.flipperL.y, 'left');
     this.flipperR = new Flipper(this.table.flipperR.x, this.table.flipperR.y, 'right');
     this.high = Number(localStorage.getItem('neon-night-market-high') || 0);
+    this.stuckMap = new Map(); // ball -> {x, y, t} last seen slow spot
+    this.orders = createRampOrders(); // night-market order chain (ramp-orders.js)
     this.reset(false);
     this.banner = null;      // {text, sub, until}
     this.bannerUntil = 0;
@@ -26,9 +29,6 @@ export class Game {
     this.charging = false;
     this.launchTimer = 0;    // window for the skill shot
     this.ride = null;        // {ramp, t, dur, ball}
-    this.stuckTimer = 0;
-    this.stuckNudges = 0;
-    this.stuckBall = null;
     this.lowBall = null;
     this.lowTimer = 0;
     this.combo = 0;
@@ -55,12 +55,15 @@ export class Game {
     // R or Start while paused used to open a frozen game (paused survived).
     this.paused = false;
     this.charging = false;
-    this.stuckBall = null;
-    this.stuckTimer = 0;
-    this.stuckNudges = 0;
+    this.stuckMap.clear();
+    this.orders.clear();
     this.lowBall = null;
     this.lowTimer = 0;
     if (startPlaying) this.serveBall();
+    // Title screen: the ball waits on the plunger so the first frame already
+    // reads as a playable table — ball, lane, flippers, drain — instead of
+    // an empty playfield under an instruction card.
+    else this.balls = [new Ball(this.table.plunger.x, this.table.plunger.y)];
     this.syncPanel();
     this.setMessage(startPlaying ? 'Hold SPACE to charge, release to launch!' : 'Press SPACE to start');
   }
@@ -71,8 +74,7 @@ export class Game {
     this.balls = [b];
     this.state = 'plunger';
     this.charge = 0;
-    this.stuckNudges = 0;
-    this.stuckTimer = 0;
+    this.stuckMap.clear();
   }
 
   startGame() {
@@ -164,8 +166,31 @@ export class Game {
   }
 
   // ---- input --------------------------------------------------------------
-  pressLeft(down) { this.flipperL.pressed = down; if (down) this.sfx.flipper(); }
-  pressRight(down) { this.flipperR.pressed = down; if (down) this.sfx.flipper(); }
+  pressLeft(down) { this.flipperL.pressed = down; if (down) { this.sfx.flipper(); this.heelKick(this.flipperL); } }
+  pressRight(down) { this.flipperR.pressed = down; if (down) { this.sfx.flipper(); this.heelKick(this.flipperR); } }
+
+  // A slow ball resting behind a flipper pivot — in the heel pocket between
+  // the pivot cap and the inlane guide — sits at the rotation centre, so
+  // the bat can never hit it: the player would be soft-locked holding a
+  // dead ball. A press feeds it out with a short up-and-along kick (mostly
+  // upward, so it clears the rising bat instead of being shoved under it),
+  // and the flip that follows can then play it. Only fires for a nearly
+  // still ball that is actually on the flipper behind the pivot and above
+  // its height, never for a ball already on the bat, moving through the
+  // lane, or down on the floor below the pivot.
+  heelKick(f) {
+    if (this.state !== 'playing') return;
+    for (const b of this.balls) {
+      if (this.ride && b === this.ride.ball) continue;
+      if (!this.onFlipper(b) || b.speed() > 25) continue;
+      const dx = b.x - f.px, dy = b.y - f.py;
+      if (dy > 0 || Math.hypot(dx, dy) > 30) continue;
+      const dirx = Math.cos(f.angle), diry = Math.sin(f.angle);
+      if (dx * dirx + dy * diry > 6) continue;
+      b.vx = dirx * 600;
+      b.vy = diry * 600 - 1200;
+    }
+  }
 
   pressPlunger(down) {
     if (this.state !== 'plunger') return;
@@ -249,6 +274,12 @@ export class Game {
         if (r.exitVx !== undefined) {
           r.ball.vx = r.exitVx;
           r.ball.vy = r.exitVy;
+        } else if (r.ramp.exitV) {
+          // Ramps define their own gentle exit: the ball drops onto the
+          // opposite flipper instead of being fired down the tube's tangent
+          // (which used to slam it into the slingshot below the exit).
+          r.ball.vx = r.ramp.exitV.x;
+          r.ball.vy = r.ramp.exitV.y;
         } else {
           const last = pts[pts.length - 1], prev = pts[pts.length - 2];
           const dx = last.x - prev.x, dy = last.y - prev.y;
@@ -284,6 +315,7 @@ export class Game {
     this.checkDrain();
     this.checkStuck(dt);
     this.checkLowZone(dt);
+    this.orders.update(this.time);
     if (this.time > this.comboUntil && this.combo !== 0) { this.combo = 0; this.multiplier = 1; this.syncPanel(); }
     // The 2x multiball window can expire with no other panel refresh, which
     // used to leave the old multiplier on the side panel.
@@ -377,6 +409,10 @@ export class Game {
         if (b.vy < -120 && Math.hypot(b.x - ramp.enter.x, b.y - ramp.enter.y) < ramp.enter.r) {
           this.ride = { ramp, t: 0, dur: 0.95, ball: b };
           this.addPoints(500, 'RAMP +500');
+          // Night-market order: completing one ramp lights the opposite
+          // ramp for 8 s; hitting the lit ramp pays a 2,000 base bonus.
+          const order = this.orders.completeRamp(ramp.key, this.time);
+          if (order.bonus > 0) this.addPoints(order.bonus, 'NIGHT MARKET ORDER');
           this.sfx.ramp();
           break;
         }
@@ -433,6 +469,7 @@ export class Game {
     this.ballsLeft -= 1;
     this.ballNumber += 1;
     this.combo = 0; this.multiplier = 1;
+    this.orders.clear();
     this.syncPanel();
     if (this.ballsLeft <= 0) {
       this.state = 'gameover';
@@ -484,12 +521,15 @@ export class Game {
   // flipped back up is stalled: the flat floor has no friction, so a slow
   // ball can roll along it for a minute and never reach the drain gap.
   // (checkStuck alone misses it — a rolling ball is never "slow" enough.)
-  // Eight seconds down low with no progress is a stall, not a cradle.
+  // Eight seconds down low with no progress is a stall, not a cradle — but
+  // a ball resting on a flipper is playable, not stalled, and must never
+  // be taken away however long the player holds it.
   checkLowZone(dt) {
     if (this.state !== 'playing') { this.lowTimer = 0; this.lowBall = null; return; }
     let low = null;
     for (const b of this.balls) {
       if (this.ride && b === this.ride.ball) continue;
+      if (this.onFlipper(b)) continue;
       if (b.y > 880) { low = b; break; }
     }
     if (!low) { this.lowTimer = 0; this.lowBall = null; return; }
@@ -502,36 +542,42 @@ export class Game {
     }
   }
 
+  // A ball is stuck when it stays slow inside one ball radius for ~1.5 s.
+  // Tracked per ball (stuckMap), so in multiball only the stranded ball is
+  // rescued and the others keep playing. The rescue is a fixed-direction
+  // shove toward a verified open exit — down-left out of the right pocket,
+  // up toward the centre anywhere else — never a random push that can
+  // re-wedge the ball. The plunger lane keeps its old rule (back to the
+  // plunger, not a nudge). Cradled balls are exempt: onFlipper() clears
+  // them before they can ever count as stuck.
   checkStuck(dt) {
-    if (this.state !== 'playing' || this.balls.length === 0) return;
-    // Any ball can get stranded (lane floor, lower shelves, floor corners),
-    // not just balls[0] and not just above y=900; the riding ball is exempt
-    // while on its tube, and a ball cradled on a flipper is playable.
-    let stuck = null;
+    if (this.state !== 'playing' || this.balls.length === 0) { this.stuckMap.clear(); return; }
+    for (const b of [...this.stuckMap.keys()]) {
+      if (!this.balls.includes(b)) this.stuckMap.delete(b);
+    }
     for (const b of this.balls) {
       if (this.ride && b === this.ride.ball) continue;
-      if (this.onFlipper(b)) continue;
-      if (b.speed() < 25) { stuck = b; break; }
-    }
-    if (!stuck) { this.stuckTimer = 0; this.stuckBall = null; return; }
-    if (this.stuckBall !== stuck) { this.stuckBall = stuck; this.stuckTimer = 0; }
-    this.stuckTimer += dt;
-    if (this.stuckTimer > 2.5) {
-      this.stuckTimer = 0;
-      this.stuckNudges += 1;
-      if (stuck.x > 660) {
-        // Stranded in the plunger lane: back to the plunger, not a nudge.
-        this.stuckNudges = 0;
-        this.stuckBall = null;
-        this.returnBallToPlunger(stuck);
-      } else if (this.stuckNudges >= 2) {
-        this.stuckNudges = 0;
-        stuck.x = this.table.plunger.x; stuck.y = this.table.plunger.y - 60;
-        stuck.vx = 0; stuck.vy = -500;
-        this.showBanner('BALL SAVED', 'Back to the plunger lane');
-      } else {
-        stuck.vy = -420; stuck.vx = (Math.random() - 0.5) * 300;
-        this.showBanner('NUDGE!', 'The table gives the ball a shake');
+      if (this.onFlipper(b)) { this.stuckMap.delete(b); continue; }
+      if (b.speed() >= 25) { this.stuckMap.delete(b); continue; }
+      let rec = this.stuckMap.get(b);
+      if (!rec) { this.stuckMap.set(b, { x: b.x, y: b.y, t: 0 }); continue; }
+      if (Math.hypot(b.x - rec.x, b.y - rec.y) > b.r) { rec.x = b.x; rec.y = b.y; rec.t = 0; continue; }
+      rec.t += dt;
+      if (rec.t > 1.5) {
+        this.stuckMap.delete(b);
+        if (b.x > 660) {
+          // Stranded in the plunger lane: back to the plunger, not a nudge.
+          this.returnBallToPlunger(b);
+        } else if (b.x > 600 && b.y < 760) {
+          // Right-pocket region: shove down-left, along the return slope
+          // and away from the lane divider.
+          b.vx = -380; b.vy = 140;
+          this.showBanner('NUDGE!', 'The table gives the ball a shake');
+        } else {
+          b.vx = (360 - b.x >= 0 ? 1 : -1) * 260;
+          b.vy = -420;
+          this.showBanner('NUDGE!', 'The table gives the ball a shake');
+        }
       }
     }
   }

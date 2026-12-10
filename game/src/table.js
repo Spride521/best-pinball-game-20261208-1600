@@ -53,8 +53,10 @@ export function buildTable() {
   // Plunger floor.
   walls.push({ ax: 660, ay: 1010, bx: 690, by: 1010, rest: 0.2 });
   // Playfield floor under the flippers (outer corners only — the drain is open).
-  walls.push({ ax: 30, ay: 1010, bx: 250, by: 1010, rest: 0.3 });
-  walls.push({ ax: 470, ay: 1010, bx: 660, by: 1010, rest: 0.3 });
+  // Both floors slope gently toward the central drain so a ball that leaks
+  // past a flipper rolls out instead of stalling on flat ground.
+  walls.push({ ax: 30, ay: 1000, bx: 250, by: 1010, rest: 0.3 });
+  walls.push({ ax: 470, ay: 1010, bx: 660, by: 1000, rest: 0.3 });
 
   // Lower funnels: left and right outlane guides. The right funnel meets
   // the plunger-lane divider (x = 660), never the lane's outer wall, so a
@@ -69,9 +71,15 @@ export function buildTable() {
   walls.push({ ax: 534, ay: 972, bx: 474, by: 986, rest: 0.35 });
 
   // Upper side guides that funnel the ball back toward the bumpers.
-  // The right one meets the lane divider, not the lane's outer wall.
+  // The right one used to run (660,700) -> (628,640): high on the playfield
+  // side, low against the lane divider — a radius-11 ball wedged between
+  // the guide and the divider at (649,656) and never rolled out. It is now
+  // a return slope, high at the divider and low toward the playfield, so a
+  // slow ball rolls down-left by gravity. The left mirror guide slopes
+  // down toward the outer wall, with no divider to wedge against, and is
+  // unchanged.
   walls.push({ ax: 30, ay: 700, bx: 92, by: 640, rest: 0.35 });
-  walls.push({ ax: 660, ay: 700, bx: 628, by: 640, rest: 0.35 });
+  walls.push({ ax: 660, ay: 640, bx: 610, by: 700, rest: 0.35 });
 
   // Pop bumpers: three glowing lanterns.
   const bumpers = [
@@ -103,21 +111,33 @@ export function buildTable() {
   const spinner = { x: 586, y: 556, len: 34, angle: 0, spin: 0, cooldown: 0 };
 
   // Ramps: glowing tubes the ball rides when it enters them moving upward.
-  // Left ramp: enters low-left, sweeps over the top, drops into the right inlane.
+  // Left ramp: enters low-left, sweeps over the top, drops onto the right
+  // flipper. The tube used to end at (556,872), right on top of the right
+  // slingshot — the exiting ball was kicked sideways and stalled on the
+  // floor instead of reaching a flipper. The tail now bends inward and ends
+  // at (435,905), clear of the sling and above the right flipper, with a
+  // gentle downward exit speed so the ball drops onto the bat and can be
+  // caught and shot. The exit sits far enough toward the pivot that the
+  // ball lands inside the flipper's clean launch zone (the bat throws a
+  // ball sitting near its tip downward instead of up — see Flipper).
   const rampL = {
     key: 'rampL',
+    stall: '茶摊',
     enter: { x: 148, y: 452, r: 46 },
-    exit: { x: 556, y: 872 },
+    exit: { x: 435, y: 905 },
+    exitV: { x: 0, y: 300 },
     path: quadPoints({ x: 148, y: 452 }, { x: 120, y: 150 }, { x: 420, y: 170 }, 26)
-      .concat(quadPoints({ x: 420, y: 170 }, { x: 560, y: 240 }, { x: 556, y: 872 }, 22).slice(1)),
+      .concat(quadPoints({ x: 420, y: 170 }, { x: 520, y: 300 }, { x: 435, y: 905 }, 22).slice(1)),
   };
-  // Right ramp: mirror image, drops into the left inlane.
+  // Right ramp: mirror image, drops onto the left flipper.
   const rampR = {
     key: 'rampR',
+    stall: '面摊',
     enter: { x: 572, y: 452, r: 46 },
-    exit: { x: 164, y: 872 },
+    exit: { x: 285, y: 905 },
+    exitV: { x: 0, y: 300 },
     path: quadPoints({ x: 572, y: 452 }, { x: 600, y: 150 }, { x: 300, y: 170 }, 26)
-      .concat(quadPoints({ x: 300, y: 170 }, { x: 160, y: 240 }, { x: 164, y: 872 }, 22).slice(1)),
+      .concat(quadPoints({ x: 300, y: 170 }, { x: 200, y: 300 }, { x: 285, y: 905 }, 22).slice(1)),
   };
 
   // Orbit: the lane over the top of the table. A ball launched hard up the

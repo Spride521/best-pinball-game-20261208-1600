@@ -21,10 +21,10 @@ export function drawGame(game) {
 
   drawBackdrop(ctx);
   drawBackglass(ctx, game);
-  drawRamps(ctx, t);
+  drawRamps(ctx, t, game);
   drawRails(ctx, t);
   drawRollovers(ctx, t, game);
-  drawTargets(ctx, t);
+  drawTargets(ctx, t, game);
   drawSpinner(ctx, t);
   drawBumpers(ctx, t);
   drawSlings(ctx, t);
@@ -69,12 +69,25 @@ function drawBackglass(ctx, game) {
   ctx.font = 'bold 15px "Segoe UI", sans-serif';
   const mult = game.multiplier * (game.time < game.multiballUntil ? 2 : 1);
   ctx.fillText(`SCORE   MULT x${mult}   BALL ${game.ballNumber}   HIGH ${game.high.toLocaleString()}`, 18, 62);
+  // Right side of the score line: the night-market order (next stop, time
+  // left, bonus) while one is lit, or the start hint on the title screen.
+  const order = game.orders ? game.orders.status(game.time) : null;
+  ctx.textAlign = 'right';
+  ctx.font = 'bold 15px "Segoe UI", sans-serif';
+  if (order) {
+    const stall = game.table.ramps.find((r) => r.key === order.key)?.stall ?? '';
+    ctx.fillStyle = '#ffd166';
+    ctx.fillText(`下一站：${stall} · ${Math.ceil(order.remaining)}s · 2,000`, W - 18, 62);
+  } else if (game.state === 'title') {
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillText('PRESS SPACE TO START', W - 18, 62);
+  }
   ctx.strokeStyle = '#4a2f86';
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(0, 80); ctx.lineTo(W, 80); ctx.stroke();
 }
 
-function drawRamps(ctx, t) {
+function drawRamps(ctx, t, game) {
   for (const ramp of t.ramps) {
     ctx.save();
     ctx.globalAlpha = 0.5;
@@ -91,10 +104,42 @@ function drawRamps(ctx, t) {
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = '#ffb347';
+    // Stall doorway over the mouth: an arch with an upward arrow and the
+    // stall sign on the lintel, so the ramp reads as a place with a price,
+    // not a bare tube. A lit order ramp glows gold and shows its bonus.
+    const e = ramp.enter;
+    const lit = !!(game && game.orders && game.orders.target && game.orders.target.key === ramp.key);
+    ctx.save();
+    ctx.strokeStyle = lit ? '#ffd166' : '#ffb347';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    if (lit) { ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 18; }
+    ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 8, Math.PI, 0); ctx.stroke();
+    ctx.shadowBlur = lit ? 18 : 0;
+    ctx.fillStyle = lit ? '#fff3c4' : '#ffe9a8';
+    const ay = e.y - e.r - 12;
+    ctx.beginPath();
+    ctx.moveTo(e.x, ay - 8); ctx.lineTo(e.x - 7, ay + 4); ctx.lineTo(e.x + 7, ay + 4);
+    ctx.closePath(); ctx.fill();
+    const label = `${ramp.stall} · 500`;
     ctx.font = 'bold 13px "Segoe UI", sans-serif';
+    const w = Math.max(68, ctx.measureText(label).width + 18);
+    const sx = e.x - w / 2, sy = e.y - e.r - 56;
+    ctx.fillStyle = lit ? '#ffd166' : '#3d0f2e';
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 2;
+    roundRect(ctx, sx, sy, w, 24, 7);
+    ctx.fill(); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = lit ? '#4a2400' : '#ffe9a8';
     ctx.textAlign = 'center';
-    ctx.fillText('RAMP', ramp.enter.x, ramp.enter.y - ramp.enter.r - 6);
+    ctx.fillText(label, e.x, sy + 17);
+    if (lit) {
+      ctx.fillStyle = '#ffd166';
+      ctx.font = 'bold 14px "Segoe UI", sans-serif';
+      ctx.fillText('★ 2,000', e.x, e.y + e.r + 20);
+    }
+    ctx.restore();
   }
 }
 
@@ -136,17 +181,21 @@ function drawRollovers(ctx, t, game) {
   }
 }
 
-function drawTargets(ctx, t) {
+function drawTargets(ctx, t, game) {
   for (const tg of t.targets) {
+    // A hit target stays visibly lit (its lantern is on) instead of
+    // flashing for 0.6 s and then looking unplayed.
+    const lit = !!(game && game.lanterns[tg.key]);
     ctx.save();
     if (tg.flash > 0) { ctx.shadowColor = '#ffffff'; ctx.shadowBlur = 20; }
-    ctx.fillStyle = tg.flash > 0 ? '#ffffff' : '#ff5d73';
+    else if (lit) { ctx.shadowColor = '#ffd166'; ctx.shadowBlur = 16; }
+    ctx.fillStyle = tg.flash > 0 ? '#ffffff' : lit ? '#ffd166' : '#ff5d73';
     ctx.strokeStyle = '#ffd166';
     ctx.lineWidth = 2;
     roundRect(ctx, tg.x - 14, tg.y - 22, 28, 44, 8);
     ctx.fill(); ctx.stroke();
     ctx.restore();
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = lit && tg.flash <= 0 ? '#4a2400' : '#fff';
     ctx.font = 'bold 16px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText(tg.label, tg.x, tg.y + 6);
@@ -185,6 +234,25 @@ function drawBumpers(ctx, t) {
     ctx.strokeStyle = '#ffd166';
     ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(bp.x, bp.y, bp.r - 2, 0, Math.PI * 2); ctx.stroke();
+    // Lantern skeleton on the existing round collision face: a gold cap,
+    // curved ribs and a tassel, so the bumper reads as a paper lantern.
+    ctx.fillStyle = '#ffd166';
+    roundRect(ctx, bp.x - 12, bp.y - bp.r - 6, 24, 7, 3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 209, 102, 0.55)';
+    ctx.lineWidth = 2;
+    for (const off of [-13, 13]) {
+      ctx.beginPath();
+      ctx.moveTo(bp.x + off * 0.7, bp.y - bp.r + 4);
+      ctx.quadraticCurveTo(bp.x + off, bp.y, bp.x + off * 0.7, bp.y + bp.r - 4);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#ff7a3c';
+    for (const off of [-6, 0, 6]) {
+      ctx.beginPath(); ctx.moveTo(bp.x + off, bp.y + bp.r + 2); ctx.lineTo(bp.x + off, bp.y + bp.r + 10); ctx.stroke();
+    }
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath(); ctx.arc(bp.x, bp.y + bp.r + 13, 2.5, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#fff3c4';
     ctx.font = 'bold 12px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
@@ -286,13 +354,15 @@ function drawBanner(ctx, game) {
   ctx.shadowColor = '#ff40aa';
   ctx.shadowBlur = 24;
   ctx.fillStyle = '#ffd166';
-  ctx.font = 'bold 44px "Segoe UI", sans-serif';
-  ctx.fillText(game.banner.text, W / 2, 560);
+  // Score popups live just under the backglass now, so the middle of the
+  // table — where the ball, the ramps and the flippers are — stays clear.
+  ctx.font = 'bold 30px "Segoe UI", sans-serif';
+  ctx.fillText(game.banner.text, W / 2, 122);
   if (game.banner.sub) {
     ctx.shadowBlur = 0;
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 19px "Segoe UI", sans-serif';
-    ctx.fillText(game.banner.sub, W / 2, 592);
+    ctx.font = 'bold 16px "Segoe UI", sans-serif';
+    ctx.fillText(game.banner.sub, W / 2, 148);
   }
   ctx.restore();
 }
@@ -303,7 +373,11 @@ function overlay(ctx, alpha) {
 }
 
 function drawTitle(ctx, game) {
-  overlay(ctx, 0.5);
+  // Lighter veil than before, and the controls / score table no longer
+  // cover the table: the start hint lives in the backglass strip and the
+  // full how-to list lives in the side panel. The title frame now shows
+  // the table itself — ball on the plunger, ramps, lanterns, flippers.
+  overlay(ctx, 0.32);
   ctx.save();
   ctx.textAlign = 'center';
   ctx.shadowColor = '#ff40aa';
@@ -318,20 +392,15 @@ function drawTitle(ctx, game) {
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#ffffff';
   ctx.font = '24px "Segoe UI", sans-serif';
-  ctx.fillText('🏮 Light all 5 lanterns → MULTIBALL 🏮', W / 2, 450);
-  ctx.font = '19px "Segoe UI", sans-serif';
-  ctx.fillStyle = '#d9ccf5';
-  ctx.fillText('← / Z  left flipper      → / M  right flipper', W / 2, 510);
-  ctx.fillText('Hold SPACE to charge the plunger, release to launch', W / 2, 544);
-  ctx.fillText('Bumpers 100 · Ramps 500 · Skill shot +1000', W / 2, 578);
+  ctx.fillText('🏮 Light all 5 lanterns → MULTIBALL 🏮', W / 2, 460);
   ctx.fillStyle = '#ffd166';
   ctx.font = 'bold 26px "Segoe UI", sans-serif';
   const blink = Math.sin(game.time * 5) > -0.2;
-  if (blink) ctx.fillText('— PRESS SPACE TO START —', W / 2, 650);
+  if (blink) ctx.fillText('— PRESS SPACE TO START —', W / 2, 540);
   if (game.high > 0) {
     ctx.fillStyle = '#b9a5e8';
     ctx.font = '18px "Segoe UI", sans-serif';
-    ctx.fillText(`HIGH SCORE  ${game.high.toLocaleString()}`, W / 2, 700);
+    ctx.fillText(`HIGH SCORE  ${game.high.toLocaleString()}`, W / 2, 590);
   }
   ctx.restore();
 }

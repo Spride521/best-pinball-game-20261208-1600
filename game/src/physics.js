@@ -139,6 +139,20 @@ export class Flipper {
       ball.vx += cvx * 0.35;
       ball.vy += cvy * 0.35;
     }
+    // Rubber friction on the bat: while the flipper is still (held up or at
+    // rest), a slow ball sticks where it lands instead of rolling all the
+    // way to the pivot — where it wedges behind the pivot cap and can never
+    // be hit — or off the tip into the drain. Skipped while the flipper is
+    // snapping, so launches are unaffected.
+    if (Math.abs(this.omega) < 4) {
+      const tx = -ny, ty = nx;
+      const vt = ball.vx * tx + ball.vy * ty;
+      if (Math.abs(vt) < 40) {
+        ball.vx -= vt * tx; ball.vy -= vt * ty;
+      } else {
+        ball.vx -= vt * tx * 0.25; ball.vy -= vt * ty * 0.25;
+      }
+    }
     return impact;
   }
 }
